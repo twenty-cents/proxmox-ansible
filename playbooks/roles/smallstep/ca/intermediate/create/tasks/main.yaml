@@ -1,0 +1,15 @@
+---
+- name: "Check prerequisites"
+  ansible.builtin.import_tasks: preflight.yaml
+
+- name: "Prepare the CA server"
+  ansible.builtin.import_tasks: prepare.yaml
+
+- name: "{{ step_ca_task_prefix }} Create and sign the Intermediate CA"
+  ansible.builtin.include_tasks: sign.yaml
+  when:
+    - not step_ca_intermediate_cert.stat.exists
+    - not ansible_check_mode
+
+- name: "Configure and run step-ca"
+  ansible.builtin.import_tasks: configure.yaml

@@ -1,0 +1,66 @@
+---
+# defaults file for smallstep/ca/intermediate/create
+step_ca_task_prefix: "=== [{{ env }}] STEP CA (INTERMEDIATE) ==="
+
+# Offline Root CA, on the Ansible controller (must match smallstep/ca/root/create)
+#---------------------------------------------------------------------------------
+root_ca_filename: "root_ca"
+root_ca_pwd: ""
+root_ca_local_cert_path: "../../../../assets/ca/root/{{ root_ca_filename }}.crt"
+root_ca_local_key_path: "../../../../assets/ca/root/{{ root_ca_filename }}.key"
+# Where the Root CA password is briefly written on the controller while signing. Keep it in memory (tmpfs)
+root_ca_local_tmp_path: "/dev/shm"
+
+# Intermediate CA certificate
+#----------------------------
+intermediate_ca_name: "Intermediate CA name"
+intermediate_ca_filename: "intermediate_ca"
+intermediate_ca_pwd: ""
+intermediate_ca_validity: "43800h" # 5 years, must not outlive the Root CA
+intermediate_ca_path_len: 0 # 0 = can only sign leaf certificates
+intermediate_ca_kty: "EC" # EC, OKP or RSA
+intermediate_ca_curve: "P-256" # EC: P-256, P-384, P-521 - OKP: Ed25519
+intermediate_ca_key_size: 3072 # RSA only
+
+# step-ca server
+#---------------
+# Names / IPs clients use to reach the CA (SANs of its own TLS certificate)
+step_ca_dns_names:
+  - "{{ inventory_hostname }}"
+step_ca_address: ":443"
+step_ca_user: "step"
+step_ca_group: "step"
+# Create the system user and group above
+step_ca_manage_user: true
+step_ca_path: "/etc/step-ca"
+step_ca_log_format: "text" # text or json
+# Install, enable and start the systemd service
+step_ca_manage_service: true
+# Additional step-ca command line arguments
+step_ca_extra_args: []
+
+# ACME provisioner
+#-----------------
+step_ca_acme_provisioner_name: "acme"
+step_ca_acme_challenges:
+  - "dns-01"
+# DNS server ("ip:port") used to look up the _acme-challenge TXT records. Empty = system resolver
+step_ca_acme_dns_resolver: ""
+# Lifetime of the certificates issued through ACME
+step_ca_acme_min_cert_duration: "5m"
+step_ca_acme_default_cert_duration: "24h"
+step_ca_acme_max_cert_duration: "24h"
+# Always set a common name in issued certificates
+step_ca_acme_force_cn: false
+# Provisioner "options" (e.g. X.509 templates), as in ca.json
+step_ca_acme_options: {}
+
+# Advanced ca.json settings
+#--------------------------
+# Names the CA may issue, as in ca.json "authority.policy". Empty = no restriction
+# e.g. { x509: { allow: { dns: ["*.intra.home.lab"] }, allowWildcardNames: true } }
+step_ca_policy: {}
+# Other provisioners to declare next to the ACME one, as in ca.json
+step_ca_extra_provisioners: []
+# Merged recursively over the generated ca.json
+step_ca_config_overrides: {}

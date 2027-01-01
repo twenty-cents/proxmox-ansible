@@ -1,0 +1,38 @@
+---
+#- name: "=== PRE TASK === Custom facts - Get ansible facts"
+#  set_fact:
+#    ipv4_split: "{{ ansible_eth0.ipv4.address | split('.') }}"
+#    domain_split: "{{ ansible_domain | split('.') }}"
+#
+#- name: "=== PRE TASK === Custom facts - Build global custom variables"
+#  set_fact:
+#    domain_length: "{{ domain_split | length }}"
+#
+#- name: "=== PRE TASK === Custom facts - Build global custom variables"
+#  set_fact:
+#    ipv4: "{{ ansible_eth0.ipv4.address }}"
+#    ipv4_prefix: "{{ ipv4_split[0:3] | join('.') }}"
+#    ipv4_suffix: "{{ ansible_eth0.ipv4.address | split('.') | last }}"
+#    domain: "{% if domain_length == '4' %}{{ domain_split[2:4] | join('.') }}{% else %}{{ domain_split[1:3] | join('.') }}{% endif %}"
+#    subdomain: "{% if domain_length == '4' %}{{ domain_split[0:2] | join('.') }}{% else %}{{ domain_split[0:1] | join('.') }}{% endif %}"
+#    hostname: "{{ ansible_hostname }}"
+#
+#- name: "=== PRE TASK === Custom facts - Display global custom variables"
+#  debug:
+#    msg: "hostname.subdomain.domain={{ hostname }}.{{ subdomain }}.{{ domain }} - ip={{ ipv4 }} -> ipv4_prefix.ipv4_suffix={{ ipv4_prefix }}.{{ ipv4_suffix }}"
+
+- name: "=== PRE TASK === Load environment variables : DEV"
+  include_vars: ./../vars/dev.yaml
+  when: env == 'dev'
+
+- name: "=== PRE TASK === Load environment variables : STAGE"
+  include_vars: ./../vars/stage.yaml
+  when: env == 'stage'
+
+- name: "=== PRE TASK === Load environment variables : PROD"
+  include_vars: ./../vars/prod.yaml
+  when: env == 'prod'
+
+#- name: Print all available facts
+#  ansible.builtin.debug:
+#    var: ansible_facts

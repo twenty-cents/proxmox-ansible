@@ -1,0 +1,3 @@
+---
+# defaults file for step-cli
+step_cli_task_prefix: "=== [{{ env }}] STEP CLI ==="

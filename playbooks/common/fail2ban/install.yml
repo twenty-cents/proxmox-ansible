@@ -1,0 +1,25 @@
+---
+- name: Fail2ban - Install
+  hosts: lab
+  become: true
+
+  vars_files:
+    - "../../../group_vars/vault.yml"
+
+  roles:
+    # Install fail2ban
+    - role: "../../roles/fail2ban/install"
+      vars:
+        fail2ban_bantime: "2h"
+        fail2ban_maxretry: 3
+        fail2ban_jails:
+          - name: "sshd"
+            enabled: true
+            port: "ssh"
+            maxretry: 3
+            bantime: "24h"
+          - name: "recidive"
+            enabled: true
+            bantime: "1w"
+            findtime: "1d"
+            maxretry: 5

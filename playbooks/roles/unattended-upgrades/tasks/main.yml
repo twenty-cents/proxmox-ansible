@@ -1,0 +1,81 @@
+# https://www.stephane-robert.info/docs/admin-serveurs/linux/maintenir/mises-a-jour-securite/
+---
+- name: Ensure host is Debian or Ubuntu
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: "This role only supports Debian and Ubuntu hosts."
+  tags: [unattended_upgrades]
+
+- name: Update APT cache if needed
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [unattended_upgrades, unattended_upgrades_install]
+
+- name: Install unattended-upgrades and apt-listchanges
+  ansible.builtin.apt:
+    name: "{{ unattended_upgrades_packages }}"
+    state: present
+  tags: [unattended_upgrades, unattended_upgrades_install]
+
+- name: Configure security-only origins and options in 50unattended-upgrades
+  ansible.builtin.template:
+    src: "50unattended-upgrades.j2"
+    dest: "/etc/apt/apt.conf.d/50unattended-upgrades"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  notify: "Restart unattended-upgrades"
+  tags: [unattended_upgrades, unattended_upgrades_config]
+
+- name: Enable periodic automatic upgrades in 20auto-upgrades
+  ansible.builtin.template:
+    src: "20auto-upgrades.j2"
+    dest: "/etc/apt/apt.conf.d/20auto-upgrades"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  notify: "Restart unattended-upgrades"
+  tags: [unattended_upgrades, unattended_upgrades_config]
+
+- name: Ensure unattended-upgrades service and APT timers are enabled and started
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: "{{ unattended_upgrades_services }}"
+  tags: [unattended_upgrades, unattended_upgrades_service]
+
+- name: Find leftover kernel packages to purge
+  ansible.builtin.command:
+    argv:
+      - dpkg-query
+      - -W
+      - "-f=${Package}\t${db:Status-Abbrev}\n"
+      - "linux-*-{{ unattended_upgrades_purge_kernel_version }}*"
+  register: unattended_upgrades_old_kernel_query
+  changed_when: false
+  failed_when: false
+  when:
+    - unattended_upgrades_purge_kernel_version | length > 0
+    - unattended_upgrades_purge_kernel_version not in ansible_facts['kernel']
+  tags: [unattended_upgrades, unattended_upgrades_cleanup]
+
+- name: Purge leftover kernel packages
+  ansible.builtin.apt:
+    name: "{{ unattended_upgrades_old_kernel_query.stdout_lines | select('search', '\\t(ii|rc|i[A-Z])') | map('regex_replace', '\\t.*$', '') | list }}"
+    state: absent
+    purge: true
+  when:
+    - unattended_upgrades_old_kernel_query is not skipped
+    - (unattended_upgrades_old_kernel_query.stdout_lines | default([]) | select('search', '\\t(ii|rc|i[A-Z])') | list | length) > 0
+  tags: [unattended_upgrades, unattended_upgrades_cleanup]
+
+- name: Remove unused packages and purge their configuration
+  ansible.builtin.apt:
+    autoremove: true
+    purge: true
+  tags: [unattended_upgrades, unattended_upgrades_cleanup]
+
+

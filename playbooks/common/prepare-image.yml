@@ -1,0 +1,17 @@
+---
+# Prepare image - Install common stack (fail2ban, unattended-upgrades, trivy)
+
+- name: Hardening
+  ansible.builtin.import_playbook: ./hardening/hardening.yml
+
+- name: Configure unattended-upgrades
+  ansible.builtin.import_playbook: ./unattended-upgrades/install.yml
+
+- name: Install Trivy
+  ansible.builtin.import_playbook: ./trivy/install.yml
+
+- name: Install Fail2ban
+  ansible.builtin.import_playbook: ./fail2ban/install.yml
+
+  # Install AppArmor
+  # https://www.stephane-robert.info/docs/securiser/durcissement/apparmor/

@@ -1,0 +1,16 @@
+---
+- name: Fail2ban - Status
+  hosts: lab
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Récupérer l'état des services
+      ansible.builtin.service_facts:
+
+    - name: Afficher le statut du service fail2ban
+      ansible.builtin.set_fact:
+        service_status_display:
+          service: fail2ban.service
+          state: "{{ ansible_facts.services['fail2ban.service'].state if 'fail2ban.service' in ansible_facts.services else 'absent' }}"
+          status: "{{ ansible_facts.services['fail2ban.service'].status | default('unknown') if 'fail2ban.service' in ansible_facts.services else 'absent' }}"

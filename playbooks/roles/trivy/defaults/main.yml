@@ -1,0 +1,17 @@
+---
+# General Trivy package settings
+trivy_package_name: "trivy"
+trivy_package_state: "present"
+# Optional: pin a specific APT package version (e.g. "0.58.1")
+trivy_version: ""
+
+# Prerequisites
+trivy_prereq_packages:
+  - "ca-certificates"
+
+# Official Aqua Security APT repository (Debian/Ubuntu)
+trivy_gpg_key_url: "https://aquasecurity.github.io/trivy-repo/deb/public.key"
+trivy_keyring_path: "/etc/apt/keyrings/trivy.asc"
+trivy_apt_repo: "deb [signed-by={{ trivy_keyring_path }}] https://aquasecurity.github.io/trivy-repo/deb generic main"
+trivy_apt_repo_filename: "trivy"
+trivy_cache_valid_time: 3600

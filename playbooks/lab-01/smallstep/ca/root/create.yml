@@ -1,0 +1,16 @@
+---
+- name: Create offline Smallstep Root CA
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - "../../../../../group_vars/vault.yml"
+
+  # Load environment variables
+  pre_tasks:
+    - name: "=== PRE TASK === Load environment variables"
+      include_tasks: "../../../pre-tasks/include-global-vars.yaml"
+
+  roles:
+    - role: "../../../../roles/smallstep/ca/root/create"

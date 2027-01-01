@@ -1,0 +1,211 @@
+# hardening-vars.yml
+# Default hardening variables for os/ubuntu/playbook.yml, aligned with Lynis findings.
+# Override individual toggles from Packer (-var "hardening_...=...") or override ANY
+# variable (including lists/dicts and secrets like GRUB hashes) by passing a custom
+# YAML file via Packer's -var "hardening_vars_file=./path/to/local-hardening.yml".
+---
+
+# ------------------------------------------------------------------------------
+# SSH Hardening (devsec.hardening.ssh_hardening / Lynis SSH-7408)
+# ------------------------------------------------------------------------------
+ssh_permit_root_login: "no"
+ssh_server_password_login: false
+ssh_client_password_login: false
+ssh_max_auth_retries: 3
+ssh_max_sessions: 2            # Lynis SSH-7408 recommendation (10 -> 2)
+ssh_client_alive_interval: 300
+ssh_client_alive_count: 2      # Lynis SSH-7408 recommendation (3 -> 2)
+ssh_print_last_log: true       # Lynis SSH-7408 recommendation (NO -> YES)
+ssh_print_motd: false
+ssh_print_debian_banner: false
+ssh_allow_tcp_forwarding: "no"
+ssh_allow_agent_forwarding: false
+ssh_x11_forwarding: false
+# NOTE: Changing ssh_server_ports during a Packer build restarts sshd on the new
+# port immediately, which will break subsequent Packer shell provisioners unless
+# configured accordingly. Prefer applying custom SSH ports post-build or via cloud-init.
+ssh_server_ports:
+  - "22"
+ssh_client_port: "22"
+ssh_allow_users: ""
+ssh_allow_groups: ""
+ssh_deny_users: ""
+ssh_deny_groups: ""
+ssh_banner: "{{ hardening_enable_legal_banners | bool }}"
+ssh_banner_path: "/etc/issue.net"
+
+# ------------------------------------------------------------------------------
+# Authentication & Password Aging (devsec.hardening.os_hardening / Lynis AUTH-9286)
+# ------------------------------------------------------------------------------
+auth_pass_min_days: 1          # Lynis AUTH-9286: PASS_MIN_DAYS in /etc/login.defs
+os_auth_pw_max_age: 60
+os_auth_pw_warn_age: 7
+os_auth_pw_remember: 5
+os_auth_retries: 5
+os_auth_lockout_time: 600
+os_security_auto_logout: 0     # Seconds; 0 disables automatic shell logout
+os_sha_crypt_min_rounds: "640000"
+os_sha_crypt_max_rounds: "640000"
+
+# ------------------------------------------------------------------------------
+# Kernel & Sysctl Hardening (devsec.hardening.os_hardening / Lynis KRNL-6000)
+# ------------------------------------------------------------------------------
+# WARNING: Enabling kernel.modules_disabled blocks loading any new kernel modules
+# until reboot (can break Docker, eBPF, hotplugged devices, etc.). Opt-in only.
+hardening_kernel_modules_disabled: false
+
+sysctl_overwrite_defaults:
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  fs.protected_fifos: 2        # Lynis KRNL-6000 (default in os_hardening is 1)
+  fs.suid_dumpable: 0          # Lynis KRNL-6000
+  net.core.bpf_jit_harden: 2   # Lynis KRNL-6000
+
+# Additional sysctl overrides merged on top of sysctl_overwrite_defaults
+sysctl_overwrite_extra: {}
+
+# ------------------------------------------------------------------------------
+# Security & Audit Packages (Lynis DEB-0280, DEB-0811, PKGS-7370, PKGS-7394)
+# ------------------------------------------------------------------------------
+hardening_install_security_packages: true
+hardening_security_packages:
+  - libpam-tmpdir              # DEB-0280: per-user $TMP/$TMPDIR
+  - apt-listchanges            # DEB-0811: show significant changes before upgrade
+  - debsums                    # PKGS-7370: package checksum verification
+  - apt-show-versions          # PKGS-7394: installed package version reporting
+
+# ------------------------------------------------------------------------------
+# File Integrity Monitoring - AIDE (Lynis FINT-4350, opt-in)
+# ------------------------------------------------------------------------------
+hardening_enable_aide: false
+hardening_aide_packages:
+  - aide
+  - aide-common
+# Initializing the AIDE database inside a template adds build time and captures
+# pre-clone state; consider running `aideinit` after VM deployment instead.
+hardening_aide_init_db: false
+
+# ------------------------------------------------------------------------------
+# Malware / Rootkit Scanner (Lynis HRDN-7230, opt-in)
+# ------------------------------------------------------------------------------
+hardening_enable_malware_scanner: false
+hardening_malware_scanner_packages:
+  - rkhunter
+
+# ------------------------------------------------------------------------------
+# Process Accounting (Lynis ACCT-9622)
+# ------------------------------------------------------------------------------
+hardening_enable_process_accounting: true
+
+# ------------------------------------------------------------------------------
+# Auditd Rules (Lynis ACCT-9630)
+# ------------------------------------------------------------------------------
+hardening_enable_auditd_rules: true
+hardening_auditd_rules_file: "/etc/audit/rules.d/99-hardening.rules"
+hardening_auditd_buffer_size: 8192
+hardening_auditd_ignore_errors: true
+hardening_auditd_rules:
+  # Identity and authentication files
+  - "-w /etc/group -p wa -k identity"
+  - "-w /etc/passwd -p wa -k identity"
+  - "-w /etc/gshadow -p wa -k identity"
+  - "-w /etc/shadow -p wa -k identity"
+  - "-w /etc/security/opasswd -p wa -k identity"
+  # Sudoers and privilege escalation
+  - "-w /etc/sudoers -p wa -k scope"
+  - "-w /etc/sudoers.d/ -p wa -k scope"
+  # Time changes
+  - "-a always,exit -F arch=b64 -S adjtimex -S settimeofday -k time-change"
+  - "-a always,exit -F arch=b64 -S clock_settime -k time-change"
+  - "-w /etc/localtime -p wa -k time-change"
+  # Network and hostname configuration
+  - "-w /etc/hosts -p wa -k network_modifications"
+  - "-w /etc/hostname -p wa -k network_modifications"
+  - "-w /etc/netplan/ -p wa -k network_modifications"
+  # Login and session records
+  - "-w /var/log/lastlog -p wa -k logins"
+  - "-w /var/log/faillog -p wa -k logins"
+  - "-w /var/run/utmp -p wa -k session"
+  - "-w /var/log/wtmp -p wa -k logins"
+  - "-w /var/log/btmp -p wa -k logins"
+  # SSH daemon configuration
+  - "-w /etc/ssh/sshd_config -p wa -k sshd"
+  - "-w /etc/ssh/sshd_config.d/ -p wa -k sshd"
+  # Kernel module loading tools
+  - "-w /sbin/insmod -p x -k modules"
+  - "-w /sbin/rmmod -p x -k modules"
+  - "-w /sbin/modprobe -p x -k modules"
+  # Mandatory Access Control (AppArmor)
+  - "-w /etc/apparmor/ -p wa -k MAC-policy"
+  - "-w /etc/apparmor.d/ -p wa -k MAC-policy"
+
+# ------------------------------------------------------------------------------
+# Legal Banners (Lynis BANN-7126, BANN-7130)
+# ------------------------------------------------------------------------------
+hardening_enable_legal_banners: true
+hardening_legal_banner_text: "Authorized uses only. All activity may be monitored and reported.\n"
+hardening_banner_files:
+  - /etc/issue
+  - /etc/issue.net
+
+# ------------------------------------------------------------------------------
+# Disable Unused Kernel Drivers (Lynis USB-1000)
+# ------------------------------------------------------------------------------
+hardening_disable_usb_storage: true
+hardening_disabled_kernel_modules:
+  - usb-storage
+
+# ------------------------------------------------------------------------------
+# Host-Based Firewall - UFW (Lynis FIRE-4590)
+# ------------------------------------------------------------------------------
+hardening_enable_ufw: true
+ufw_manage_defaults: true
+ufw_default_input_policy: "DROP"
+ufw_default_output_policy: "ACCEPT"
+ufw_default_forward_policy: "DROP"
+ufw_enable_ipv6: true
+hardening_ufw_logging: "low"
+# Additional ports opened besides ssh_server_ports (always allowed before enable)
+hardening_ufw_allowed_tcp_ports: []
+hardening_ufw_allowed_udp_ports: []
+# Custom UFW rules passed directly to community.general.ufw
+# Example:
+#   - { port: "443", proto: "tcp", from_ip: "10.0.0.0/8", comment: "Internal HTTPS" }
+hardening_ufw_allow_rules: []
+
+# ------------------------------------------------------------------------------
+# Compiler Restriction (Lynis HRDN-7222)
+# ------------------------------------------------------------------------------
+hardening_restrict_compilers: true
+hardening_compiler_mode: "0700"
+hardening_compiler_binaries:
+  - /usr/bin/gcc
+  - /usr/bin/g++
+  - /usr/bin/cc
+  - /usr/bin/c++
+  - /usr/bin/as
+  - /usr/bin/clang
+  - /usr/bin/make
+
+# ------------------------------------------------------------------------------
+# Remote Syslog Forwarding (Lynis LOGG-2154, opt-in)
+# ------------------------------------------------------------------------------
+hardening_enable_remote_logging: false
+hardening_remote_log_target: ""        # e.g., "logs.example.com:514"
+hardening_remote_log_protocol: "tcp"   # "tcp" (@@) or "udp" (@)
+hardening_remote_log_config_file: "/etc/rsyslog.d/50-remote.conf"
+
+# ------------------------------------------------------------------------------
+# GRUB Bootloader Password (Lynis BOOT-5122, opt-in)
+# ------------------------------------------------------------------------------
+# Generate hash with: grub-mkpasswd-pbkdf2
+# Store the hash in an ignored local override file, never in Git.
+hardening_enable_grub_password: false
+hardening_grub_password_user: "admin"
+hardening_grub_password_hash: ""
+
+# ------------------------------------------------------------------------------
+# Disable Unwanted Systemd Services (Lynis BOOT-5180, opt-in)
+# ------------------------------------------------------------------------------
+# Example: ["ModemManager.service", "multipathd.service"]
+hardening_disabled_services: []

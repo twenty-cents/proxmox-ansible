@@ -1,0 +1,69 @@
+---
+- name: Update APT cache if needed
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [fail2ban, fail2ban_install]
+
+- name: Install Fail2ban package
+  ansible.builtin.apt:
+    name: "{{ fail2ban_package_name }}"
+    state: present
+  tags: [fail2ban, fail2ban_install]
+
+- name: Install msmtp and its dependencies for Gmail alerts
+  ansible.builtin.apt:
+    name: "{{ fail2ban_msmtp_packages }}"
+    state: present
+  when: fail2ban_msmtp_enabled | bool
+  tags: [fail2ban, fail2ban_mail]
+
+- name: Verify Gmail credentials are provided when msmtp is enabled
+  ansible.builtin.assert:
+    that:
+      - fail2ban_gmail_user | length > 0
+      - fail2ban_gmail_app_password | length > 0
+    fail_msg: "Set fail2ban_gmail_user and fail2ban_gmail_app_password to enable Gmail delivery."
+  when: fail2ban_msmtp_enabled | bool
+  no_log: true
+  tags: [fail2ban, fail2ban_mail]
+
+- name: Prepare msmtp log file
+  ansible.builtin.file:
+    path: "{{ fail2ban_msmtp_log_path }}"
+    state: touch
+    owner: "root"
+    group: "adm"
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve
+  when: fail2ban_msmtp_enabled | bool
+  tags: [fail2ban, fail2ban_mail]
+
+- name: Deploy /etc/msmtprc configuration for Gmail
+  ansible.builtin.template:
+    src: "msmtprc.j2"
+    dest: "/etc/msmtprc"
+    owner: "root"
+    group: "root"
+    mode: "0600"
+  when: fail2ban_msmtp_enabled | bool
+  no_log: true
+  tags: [fail2ban, fail2ban_mail]
+
+- name: Generate global jail.local configuration file
+  ansible.builtin.template:
+    src: "jail.local.j2"
+    dest: "/etc/fail2ban/jail.local"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  notify: "Restart fail2ban"
+  tags: [fail2ban, fail2ban_config]
+
+- name: Ensure Fail2ban service is started and enabled at boot
+  ansible.builtin.service:
+    name: "{{ fail2ban_service_name }}"
+    state: "{{ fail2ban_service_state }}"
+    enabled: "{{ fail2ban_service_enabled }}"
+  tags: [fail2ban, fail2ban_service]

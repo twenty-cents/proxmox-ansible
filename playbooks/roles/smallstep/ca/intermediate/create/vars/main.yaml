@@ -1,0 +1,43 @@
+---
+# vars file for smallstep/ca/intermediate/create
+step_ca_root_cert_path: "{{ step_ca_path }}/certs/{{ root_ca_filename }}.crt"
+step_ca_intermediate_cert_path: "{{ step_ca_path }}/certs/{{ intermediate_ca_filename }}.crt"
+step_ca_intermediate_key_path: "{{ step_ca_path }}/secrets/{{ intermediate_ca_filename }}_key"
+step_ca_password_path: "{{ step_ca_path }}/secrets/password"
+step_ca_config_path: "{{ step_ca_path }}/config/ca.json"
+step_ca_db_path: "{{ step_ca_path }}/db"
+
+step_ca_acme_provisioner:
+  type: "ACME"
+  name: "{{ step_ca_acme_provisioner_name }}"
+  forceCN: "{{ step_ca_acme_force_cn | bool }}"
+  challenges: "{{ step_ca_acme_challenges }}"
+  claims:
+    minTLSCertDuration: "{{ step_ca_acme_min_cert_duration }}"
+    defaultTLSCertDuration: "{{ step_ca_acme_default_cert_duration }}"
+    maxTLSCertDuration: "{{ step_ca_acme_max_cert_duration }}"
+  options: "{{ step_ca_acme_options }}"
+
+step_ca_config:
+  root: "{{ step_ca_root_cert_path }}"
+  crt: "{{ step_ca_intermediate_cert_path }}"
+  key: "{{ step_ca_intermediate_key_path }}"
+  address: "{{ step_ca_address }}"
+  dnsNames: "{{ step_ca_dns_names }}"
+  logger:
+    format: "{{ step_ca_log_format }}"
+  db:
+    type: "badgerv2"
+    dataSource: "{{ step_ca_db_path }}"
+  authority:
+    provisioners: "{{ [step_ca_acme_provisioner] + step_ca_extra_provisioners }}"
+    policy: "{{ step_ca_policy }}"
+  tls:
+    minVersion: 1.2
+    maxVersion: 1.3
+    renegotiation: false
+
+# step_ca_address split into host and port; loopback when it listens on every interface
+step_ca_listen_port: "{{ step_ca_address | regex_search('[0-9]+$') }}"
+step_ca_listen_host: "{{ step_ca_address | regex_replace(':[0-9]+$', '') }}"
+step_ca_local_host: "{{ '127.0.0.1' if step_ca_listen_host in ['', '0.0.0.0', '[::]'] else step_ca_listen_host }}"

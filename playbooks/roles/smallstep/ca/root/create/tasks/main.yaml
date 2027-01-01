@@ -1,0 +1,141 @@
+---
+- name: "{{ step_ca_task_prefix }} Check if the local Root CA certificate already exists"
+  ansible.builtin.stat:
+    path: "{{ root_ca_local_cert_path }}"
+  register: root_ca_cert_result
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: "{{ step_ca_task_prefix }} Check if the local Root CA private key already exists"
+  ansible.builtin.stat:
+    path: "{{ root_ca_local_key_path }}"
+  register: root_ca_key_result
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: "{{ step_ca_task_prefix }} Verify local Root CA certificate and key state is consistent"
+  ansible.builtin.assert:
+    that:
+      - root_ca_cert_result.stat.exists == root_ca_key_result.stat.exists
+    fail_msg: >-
+      Incomplete local Root CA state: both '{{ root_ca_local_cert_path }}' and
+      '{{ root_ca_local_key_path }}' must either exist together or both be absent.
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: "{{ step_ca_task_prefix }} Verify root CA password is provided"
+  ansible.builtin.assert:
+    that:
+      - root_ca_pwd is defined
+      - root_ca_pwd | length > 0
+      - root_ca_pwd != 'changeIt'
+    fail_msg: "Set a non-empty, non-default root_ca_pwd (recommended via Ansible Vault) before generating the Root CA."
+  no_log: true
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not (root_ca_cert_result.stat.exists and root_ca_key_result.stat.exists)
+
+- name: "{{ step_ca_task_prefix }} Check step CLI is installed on controller"
+  ansible.builtin.command:
+    argv:
+      - which
+      - step
+  register: step_cli_check
+  changed_when: false
+  failed_when: false
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not (root_ca_cert_result.stat.exists and root_ca_key_result.stat.exists)
+
+- name: "{{ step_ca_task_prefix }} Ensure step CLI is available on controller"
+  ansible.builtin.assert:
+    that:
+      - step_cli_check.rc == 0
+    fail_msg: "The 'step' CLI must be installed on the Ansible controller to generate the offline Root CA."
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not (root_ca_cert_result.stat.exists and root_ca_key_result.stat.exists)
+
+- name: "{{ step_ca_task_prefix }} Ensure local Root CA output directories exist"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: "{{ [root_ca_local_cert_path | dirname, root_ca_local_key_path | dirname] | unique }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not (root_ca_cert_result.stat.exists and root_ca_key_result.stat.exists)
+
+- name: "{{ step_ca_task_prefix }} Generate offline Root CA on controller"
+  when: not (root_ca_cert_result.stat.exists and root_ca_key_result.stat.exists)
+  run_once: true
+  block:
+    - name: "{{ step_ca_task_prefix }} Create temporary password file in memory (/dev/shm)"
+      ansible.builtin.tempfile:
+        state: file
+        path: /dev/shm
+        prefix: "step-root-ca-pwd-"
+      register: root_ca_pwd_file
+      no_log: true
+      delegate_to: localhost
+      become: false
+
+    - name: "{{ step_ca_task_prefix }} Write Root CA password to temporary file in memory"
+      ansible.builtin.template:
+        src: templates/password.j2
+        dest: "{{ root_ca_pwd_file.path }}"
+        mode: "0600"
+      no_log: true
+      delegate_to: localhost
+      become: false
+
+    - name: "{{ step_ca_task_prefix }} Generate self-signed Root CA certificate and encrypted private key"
+      ansible.builtin.command:
+        argv:
+          - step
+          - certificate
+          - create
+          - "{{ root_ca_name }}"
+          - "{{ root_ca_local_cert_path }}"
+          - "{{ root_ca_local_key_path }}"
+          - --profile
+          - root-ca
+          - --not-after
+          - "{{ root_ca_validity }}"
+          - --password-file
+          - "{{ root_ca_pwd_file.path }}"
+      no_log: true
+      delegate_to: localhost
+      become: false
+
+    - name: "{{ step_ca_task_prefix }} Restrict permissions on Root CA private key"
+      ansible.builtin.file:
+        path: "{{ root_ca_local_key_path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+
+    - name: "{{ step_ca_task_prefix }} Ensure readable permissions on Root CA certificate"
+      ansible.builtin.file:
+        path: "{{ root_ca_local_cert_path }}"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+  always:
+    - name: "{{ step_ca_task_prefix }} Remove temporary password file from memory"
+      ansible.builtin.file:
+        path: "{{ root_ca_pwd_file.path }}"
+        state: absent
+      when:
+        - root_ca_pwd_file is defined
+        - root_ca_pwd_file.path is defined
+      no_log: true
+      delegate_to: localhost
+      become: false

@@ -1,0 +1,12 @@
+---
+# defaults file for smallstep/ca/root/create
+step_ca_task_prefix: "=== [{{ env }}] STEP CA (ROOT) ==="
+
+root_ca_name: "Root CA name"
+root_ca_filename: "root_ca"
+root_ca_validity: "87600h" # 10 years
+root_ca_pwd: ""
+
+# Local output paths on the Ansible controller (matches create-intermediate-ca)
+root_ca_local_cert_path: "../../../../assets/ca/root/{{ root_ca_filename }}.crt"
+root_ca_local_key_path: "../../../../assets/ca/root/{{ root_ca_filename }}.key"

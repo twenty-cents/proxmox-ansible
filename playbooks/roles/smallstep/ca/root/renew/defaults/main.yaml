@@ -1,0 +1,16 @@
+---
+# defaults file for smallstep/ca/root/renew
+step_ca_task_prefix: "=== [{{ env }}] STEP CA (ROOT RENEW) ==="
+
+root_ca_filename: "root_ca"
+root_ca_validity: "87600h" # 10 years, counted from the renewal date
+root_ca_pwd: ""
+
+# Renew only when the certificate expires within this window (duration or percentage, e.g. "8760h" or "20%")
+root_ca_renew_before: "8760h" # 1 year
+# Renew regardless of the remaining lifetime
+root_ca_renew_force: false
+
+# Local paths on the Ansible controller (must match smallstep/ca/root/create)
+root_ca_local_cert_path: "../../../../assets/ca/root/{{ root_ca_filename }}.crt"
+root_ca_local_key_path: "../../../../assets/ca/root/{{ root_ca_filename }}.key"

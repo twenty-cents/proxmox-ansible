@@ -1,0 +1,42 @@
+---
+- name: "{{ step_ca_task_prefix }} Verify Intermediate CA password is provided"
+  ansible.builtin.assert:
+    that:
+      - intermediate_ca_pwd | length > 0
+      - intermediate_ca_pwd != 'changeIt'
+      - intermediate_ca_pwd != root_ca_pwd
+    fail_msg: "Set a non-empty, non-default intermediate_ca_pwd, different from root_ca_pwd (use Ansible Vault)."
+    quiet: true
+
+- name: "{{ step_ca_task_prefix }} Verify step and step-ca are installed on the CA server"
+  ansible.builtin.command:
+    argv: ["{{ item }}", "version"]
+  loop:
+    - step
+    - step-ca
+  changed_when: false
+  check_mode: false
+
+- name: "{{ step_ca_task_prefix }} Read the Root CA certificate from the controller"
+  ansible.builtin.slurp:
+    src: "{{ root_ca_local_cert_path }}"
+  register: root_ca_cert
+  delegate_to: localhost
+  become: false
+
+- name: "{{ step_ca_task_prefix }} Check for an existing Intermediate CA certificate"
+  ansible.builtin.stat:
+    path: "{{ step_ca_intermediate_cert_path }}"
+  register: step_ca_intermediate_cert
+
+- name: "{{ step_ca_task_prefix }} Check for an existing Intermediate CA private key"
+  ansible.builtin.stat:
+    path: "{{ step_ca_intermediate_key_path }}"
+  register: step_ca_intermediate_key
+
+# A key without certificate is fine: it is an interrupted run, resumed with the same key
+- name: "{{ step_ca_task_prefix }} Verify the Intermediate CA certificate still has its private key"
+  ansible.builtin.assert:
+    that: step_ca_intermediate_key.stat.exists or not step_ca_intermediate_cert.stat.exists
+    fail_msg: "'{{ step_ca_intermediate_cert_path }}' exists but '{{ step_ca_intermediate_key_path }}' is missing."
+    quiet: true

@@ -1,0 +1,37 @@
+---
+# Packages to install
+unattended_upgrades_packages:
+  - "unattended-upgrades"
+  - "apt-listchanges"
+
+# Restrict updates to security origins only
+# Ubuntu: Unattended-Upgrade::Allowed-Origins
+unattended_upgrades_ubuntu_origins:
+  - "${distro_id}:${distro_codename}-security"
+
+# Debian: Unattended-Upgrade::Origins-Pattern
+unattended_upgrades_debian_origins:
+  - "origin=Debian,codename=${distro_codename},label=Debian-Security"
+  - "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"
+
+# Core production options in /etc/apt/apt.conf.d/50unattended-upgrades
+unattended_upgrades_automatic_reboot: false
+# Set to a monitored email address (e.g. "admin@example.com")
+unattended_upgrades_mail: "vincent.roger.perso@gmail.com"
+unattended_upgrades_remove_unused_dependencies: true
+
+# Periodic execution (/etc/apt/apt.conf.d/20auto-upgrades)
+unattended_upgrades_update_package_lists: "1"
+unattended_upgrades_enabled: "1"
+
+# systemd units to enable and start
+unattended_upgrades_services:
+  - "unattended-upgrades.service"
+  - "apt-daily.timer"
+  - "apt-daily-upgrade.timer"
+
+# Optional: run `unattended-upgrade --dry-run` during verification
+unattended_upgrades_verify_dry_run: false
+
+# Optional: leftover kernel version to purge (skipped if currently running)
+unattended_upgrades_purge_kernel_version: "7.0.0-44"

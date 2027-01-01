@@ -1,0 +1,11 @@
+---
+- name: Fail2ban - Stop
+  hosts: lab
+  become: true
+
+  tasks:
+    - name: Stop fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: false
+        state: stopped

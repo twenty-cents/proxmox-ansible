@@ -1,0 +1,8 @@
+---
+- name: Unattended upgrades - Install
+  hosts: lab
+  become: true
+
+  roles:
+    # Install fail2ban
+    - role: "../../roles/unattended-upgrades"

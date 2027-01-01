@@ -1,0 +1,3 @@
+---
+# defaults file for step-ca
+step_ca_task_prefix: "=== [{{ env }}] STEP CA ==="

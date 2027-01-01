@@ -1,0 +1,14 @@
+---
+- name: "{{ update_task_prefix }} Wait for /var/lib/dpkg/lock-frontend to be released"
+  shell: while lsof /var/lib/dpkg/lock-frontend ; do sleep 5; done;
+
+- name: "{{ update_task_prefix }} Update APT repositories and cache on Debian/Ubuntu"
+  apt:
+    update_cache: yes
+
+- name: "{{ update_task_prefix }} Wait for /var/lib/dpkg/lock-frontend to be released"
+  shell: while lsof /var/lib/dpkg/lock-frontend ; do sleep 5; done;
+
+- name: "{{ update_task_prefix }} Upgrade APT repositories and cache on Debian/Ubuntu"
+  apt:
+    upgrade: dist

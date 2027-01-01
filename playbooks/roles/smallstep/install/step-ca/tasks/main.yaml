@@ -1,0 +1,4 @@
+---
+- name: "{{ step_ca_task_prefix }} Download & install Step ca packages"
+  ansible.builtin.apt:
+    deb: https://dl.smallstep.com/certificates/docs-ca-install/latest/step-ca_amd64.deb

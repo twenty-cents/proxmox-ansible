@@ -1,0 +1,330 @@
+---
+- name: Image hardening - Ubuntu 26.04.01
+  hosts: lab
+  become: true
+
+  vars_files:
+    - hardening-vars.yml
+
+  pre_tasks:
+    - name: Build combined sysctl_overwrite dictionary
+      ansible.builtin.set_fact:
+        sysctl_overwrite: >-
+          {{
+            sysctl_overwrite_defaults
+            | combine(sysctl_overwrite_extra | default({}))
+            | combine({'kernel.modules_disabled': 1} if (hardening_kernel_modules_disabled | bool) else {})
+          }}
+      tags: always
+
+  roles:
+    - devsec.hardening.os_hardening
+    - devsec.hardening.ssh_hardening
+
+  post_tasks:
+    # DEB-0280, DEB-0811, PKGS-7370, PKGS-7394
+    - name: Install recommended security and auditing packages
+      ansible.builtin.apt:
+        name: "{{ hardening_security_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when:
+        - hardening_install_security_packages | bool
+        - hardening_security_packages | length > 0
+      tags:
+        - packages
+        - lynis
+
+    # FINT-4350 (opt-in)
+    - name: Install AIDE file integrity monitoring packages
+      ansible.builtin.apt:
+        name: "{{ hardening_aide_packages }}"
+        state: present
+      when: hardening_enable_aide | bool
+      tags:
+        - aide
+        - lynis
+
+    - name: Initialize AIDE database
+      ansible.builtin.command: aideinit -y -f
+      args:
+        creates: /var/lib/aide/aide.db
+      when:
+        - hardening_enable_aide | bool
+        - hardening_aide_init_db | bool
+      tags:
+        - aide
+        - lynis
+
+    # HRDN-7230 (opt-in)
+    - name: Install malware / rootkit scanner packages
+      ansible.builtin.apt:
+        name: "{{ hardening_malware_scanner_packages }}"
+        state: present
+      when:
+        - hardening_enable_malware_scanner | bool
+        - hardening_malware_scanner_packages | length > 0
+      tags:
+        - malware
+        - lynis
+
+    # ACCT-9622
+    - name: Install and enable process accounting (acct)
+      when: hardening_enable_process_accounting | bool
+      tags:
+        - accounting
+        - lynis
+      block:
+        - name: Install acct package
+          ansible.builtin.apt:
+            name: acct
+            state: present
+
+        - name: Ensure acct service is enabled and running
+          ansible.builtin.systemd:
+            name: acct
+            enabled: true
+            state: started
+
+    # AUTH-9286 (os_hardening template omits PASS_MIN_DAYS)
+    - name: Configure minimum password age in /etc/login.defs
+      ansible.builtin.lineinfile:
+        path: /etc/login.defs
+        regexp: '^#?\s*PASS_MIN_DAYS\b'
+        line: "PASS_MIN_DAYS     {{ auth_pass_min_days }}"
+        insertafter: '^PASS_MAX_DAYS\b'
+      tags:
+        - auth
+        - lynis
+
+    # USB-1000
+    - name: Disable configured unused kernel modules via modprobe
+      ansible.builtin.copy:
+        dest: "/etc/modprobe.d/disable-{{ item }}.conf"
+        content: |
+          install {{ item }} /bin/true
+          blacklist {{ item }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ hardening_disabled_kernel_modules }}"
+      when:
+        - hardening_disable_usb_storage | bool
+        - hardening_disabled_kernel_modules | length > 0
+      tags:
+        - modprobe
+        - lynis
+
+    # BANN-7126, BANN-7130
+    - name: Configure legal warning banners
+      ansible.builtin.copy:
+        dest: "{{ item }}"
+        content: "{{ hardening_legal_banner_text }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ hardening_banner_files }}"
+      when:
+        - hardening_enable_legal_banners | bool
+        - hardening_banner_files | length > 0
+      tags:
+        - banners
+        - lynis
+
+    # ACCT-9630
+    - name: Deploy baseline auditd rules
+      ansible.builtin.copy:
+        dest: "{{ hardening_auditd_rules_file }}"
+        content: |
+          # Managed by Ansible (proxmox-packer hardening)
+          -b {{ hardening_auditd_buffer_size }}
+          {% if hardening_auditd_ignore_errors | bool %}
+          -i
+          {% endif %}
+          {% for rule in hardening_auditd_rules %}
+          {{ rule }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0640"
+      when:
+        - hardening_enable_auditd_rules | bool
+        - hardening_auditd_rules | length > 0
+      notify: Reload auditd rules
+      tags:
+        - auditd
+        - lynis
+
+    # HRDN-7222
+    - name: Check installed compiler binaries
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: true
+      loop: "{{ hardening_compiler_binaries }}"
+      register: _compiler_stats
+      when: hardening_restrict_compilers | bool
+      tags:
+        - compilers
+        - lynis
+
+    - name: Restrict compiler binaries to root
+      ansible.builtin.file:
+        path: "{{ item.item }}"
+        mode: "{{ hardening_compiler_mode }}"
+        follow: true
+      loop: "{{ _compiler_stats.results | default([]) }}"
+      when:
+        - hardening_restrict_compilers | bool
+        - item.stat is defined
+        - item.stat.exists
+      tags:
+        - compilers
+        - lynis
+
+    # FIRE-4590
+    - name: Configure and enable UFW firewall
+      when: hardening_enable_ufw | bool
+      tags:
+        - ufw
+        - lynis
+      vars:
+        _ufw_policy_map:
+          DROP: deny
+          DENY: deny
+          REJECT: reject
+          ACCEPT: allow
+          ALLOW: allow
+      block:
+        - name: Ensure UFW package is installed
+          ansible.builtin.apt:
+            name: ufw
+            state: present
+
+        - name: Allow SSH ports through UFW before enabling firewall
+          community.general.ufw:
+            rule: allow
+            port: "{{ item }}"
+            proto: tcp
+            comment: "SSH"
+          loop: "{{ ssh_server_ports }}"
+
+        - name: Allow configured TCP ports through UFW
+          community.general.ufw:
+            rule: allow
+            port: "{{ item }}"
+            proto: tcp
+          loop: "{{ hardening_ufw_allowed_tcp_ports }}"
+
+        - name: Allow configured UDP ports through UFW
+          community.general.ufw:
+            rule: allow
+            port: "{{ item }}"
+            proto: udp
+          loop: "{{ hardening_ufw_allowed_udp_ports }}"
+
+        - name: Apply custom UFW allow rules
+          community.general.ufw:
+            rule: "{{ item.rule | default('allow') }}"
+            port: "{{ item.port }}"
+            proto: "{{ item.proto | default('tcp') }}"
+            from_ip: "{{ item.from_ip | default(omit) }}"
+            to_ip: "{{ item.to_ip | default(omit) }}"
+            comment: "{{ item.comment | default(omit) }}"
+          loop: "{{ hardening_ufw_allow_rules }}"
+
+        - name: Set UFW logging level
+          community.general.ufw:
+            logging: "{{ hardening_ufw_logging }}"
+
+        - name: Configure UFW default incoming policy
+          community.general.ufw:
+            direction: incoming
+            policy: "{{ _ufw_policy_map[ufw_default_input_policy | upper] }}"
+
+        - name: Configure UFW default outgoing policy
+          community.general.ufw:
+            direction: outgoing
+            policy: "{{ _ufw_policy_map[ufw_default_output_policy | upper] }}"
+
+        - name: Configure UFW default routed policy
+          community.general.ufw:
+            direction: routed
+            policy: "{{ _ufw_policy_map[ufw_default_forward_policy | upper] }}"
+
+        - name: Enable UFW
+          community.general.ufw:
+            state: enabled
+
+    # LOGG-2154 (opt-in)
+    - name: Configure remote rsyslog forwarding
+      ansible.builtin.copy:
+        dest: "{{ hardening_remote_log_config_file }}"
+        content: |
+          # Managed by Ansible (proxmox-packer hardening)
+          *.* {{ '@@' if (hardening_remote_log_protocol | lower == 'tcp') else '@' }}{{ hardening_remote_log_target }}
+        owner: root
+        group: root
+        mode: "0644"
+      when:
+        - hardening_enable_remote_logging | bool
+        - hardening_remote_log_target | length > 0
+      notify: Restart rsyslog
+      tags:
+        - logging
+        - lynis
+
+    # BOOT-5122 (opt-in)
+    - name: Configure GRUB superuser password
+      ansible.builtin.copy:
+        dest: /etc/grub.d/40_custom
+        content: |
+          #!/bin/sh
+          exec tail -n +3 $0
+          set superusers="{{ hardening_grub_password_user }}"
+          password_pbkdf2 {{ hardening_grub_password_user }} {{ hardening_grub_password_hash }}
+        owner: root
+        group: root
+        mode: "0700"
+      when:
+        - hardening_enable_grub_password | bool
+        - hardening_grub_password_hash | length > 0
+      notify: Update GRUB
+      tags:
+        - grub
+        - lynis
+
+    # BOOT-5180 (opt-in)
+    - name: Gather installed systemd services when disabling services
+      ansible.builtin.service_facts:
+      when: hardening_disabled_services | length > 0
+      tags:
+        - services
+        - lynis
+
+    - name: Stop and disable configured systemd services
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop: "{{ hardening_disabled_services }}"
+      when:
+        - hardening_disabled_services | length > 0
+        - item in ansible_facts.services
+      tags:
+        - services
+        - lynis
+
+  handlers:
+    - name: Reload auditd rules
+      ansible.builtin.command: augenrules --load
+      changed_when: true
+
+    - name: Restart rsyslog
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: restarted
+
+    - name: Update GRUB
+      ansible.builtin.command: update-grub
+      changed_when: true

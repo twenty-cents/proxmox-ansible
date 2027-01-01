@@ -1,0 +1,166 @@
+---
+- name: "{{ step_ca_task_prefix }} Renew offline Root CA on controller"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: "{{ step_ca_task_prefix }} Check local Root CA certificate and private key"
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ root_ca_local_cert_path }}"
+        - "{{ root_ca_local_key_path }}"
+      register: root_ca_files
+
+    - name: "{{ step_ca_task_prefix }} Verify the Root CA to renew exists"
+      ansible.builtin.assert:
+        that:
+          - root_ca_files.results | map(attribute='stat.exists') is all
+        fail_msg: >-
+          Both '{{ root_ca_local_cert_path }}' and '{{ root_ca_local_key_path }}' must exist.
+          Use smallstep/ca/root/create to generate a new Root CA.
+
+    # Exit codes: 0 = needs renewal, 1 = still valid, anything else = error
+    - name: "{{ step_ca_task_prefix }} Check if the Root CA certificate needs renewal"
+      ansible.builtin.command:
+        argv:
+          - step
+          - certificate
+          - needs-renewal
+          - "{{ root_ca_local_cert_path }}"
+          - --expires-in
+          - "{{ root_ca_renew_before }}"
+      register: root_ca_needs_renewal
+      changed_when: false
+      failed_when: root_ca_needs_renewal.rc not in [0, 1]
+      check_mode: false
+
+    - name: "{{ step_ca_task_prefix }} Read current Root CA certificate"
+      ansible.builtin.command:
+        argv:
+          - step
+          - certificate
+          - inspect
+          - "{{ root_ca_local_cert_path }}"
+          - --format
+          - json
+      register: root_ca_current_json
+      changed_when: false
+      check_mode: false
+
+    - name: "{{ step_ca_task_prefix }} Set renewal facts"
+      ansible.builtin.set_fact:
+        root_ca_current: "{{ root_ca_current_json.stdout | from_json }}"
+        root_ca_renew_required: "{{ root_ca_needs_renewal.rc == 0 or root_ca_renew_force | bool }}"
+
+    - name: "{{ step_ca_task_prefix }} Display renewal status"
+      ansible.builtin.debug:
+        msg: >-
+          '{{ root_ca_current.subject_dn }}' expires on {{ root_ca_current.validity.end }}:
+          {{ 'renewal required' if root_ca_renew_required | bool else 'no renewal needed' }}
+
+- name: "{{ step_ca_task_prefix }} Issue and install the renewed Root CA certificate"
+  when:
+    - root_ca_renew_required | bool
+    - not ansible_check_mode
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: "{{ step_ca_task_prefix }} Verify root CA password is provided"
+      ansible.builtin.assert:
+        that:
+          - root_ca_pwd | length > 0
+          - root_ca_pwd != 'changeIt'
+        fail_msg: "Set root_ca_pwd to the password protecting the existing Root CA private key."
+      no_log: true
+
+    - name: "{{ step_ca_task_prefix }} Create temporary directory in memory (/dev/shm)"
+      ansible.builtin.tempfile:
+        state: directory
+        path: /dev/shm
+        prefix: "step-root-ca-renew-"
+      register: root_ca_renew_tmp
+
+    - name: "{{ step_ca_task_prefix }} Write Root CA password to temporary file in memory"
+      ansible.builtin.template:
+        src: password.j2
+        dest: "{{ root_ca_renew_tmp.path }}/password"
+        mode: "0600"
+      no_log: true
+
+    # Same key and same subject: certificates already signed by this Root CA stay valid
+    - name: "{{ step_ca_task_prefix }} Issue a new self-signed certificate with the existing private key"
+      ansible.builtin.command:
+        argv:
+          - step
+          - certificate
+          - create
+          - "{{ root_ca_current.subject.common_name | first }}"
+          - "{{ root_ca_renew_tmp.path }}/root_ca.crt"
+          - --profile
+          - root-ca
+          - --key
+          - "{{ root_ca_local_key_path }}"
+          - --not-after
+          - "{{ root_ca_validity }}"
+          - --password-file
+          - "{{ root_ca_renew_tmp.path }}/password"
+
+    - name: "{{ step_ca_task_prefix }} Read renewed certificate"
+      ansible.builtin.command:
+        argv:
+          - step
+          - certificate
+          - inspect
+          - "{{ root_ca_renew_tmp.path }}/root_ca.crt"
+          - --format
+          - json
+      register: root_ca_renewed_json
+      changed_when: false
+
+    - name: "{{ step_ca_task_prefix }} Check the renewed certificate is outside the renewal window"
+      ansible.builtin.command:
+        argv:
+          - step
+          - certificate
+          - needs-renewal
+          - "{{ root_ca_renew_tmp.path }}/root_ca.crt"
+          - --expires-in
+          - "{{ root_ca_renew_before }}"
+      register: root_ca_renewed_needs_renewal
+      changed_when: false
+      failed_when: root_ca_renewed_needs_renewal.rc not in [0, 1]
+
+    - name: "{{ step_ca_task_prefix }} Verify renewed certificate before installing it"
+      ansible.builtin.assert:
+        that:
+          - root_ca_renewed.subject_dn == root_ca_current.subject_dn
+          - root_ca_renewed.extensions.subject_key_id == root_ca_current.extensions.subject_key_id
+          - root_ca_renewed.subject_key_info.fingerprint_sha256 == root_ca_current.subject_key_info.fingerprint_sha256
+          - root_ca_renewed_needs_renewal.rc == 1
+        fail_msg: >-
+          The renewed certificate must keep the subject and key of the current one, and
+          root_ca_validity must be longer than root_ca_renew_before. Nothing was replaced.
+      vars:
+        root_ca_renewed: "{{ root_ca_renewed_json.stdout | from_json }}"
+
+    - name: "{{ step_ca_task_prefix }} Archive the previous Root CA certificate"
+      ansible.builtin.copy:
+        src: "{{ root_ca_local_cert_path }}"
+        dest: "{{ root_ca_local_cert_path | splitext | first }}.{{ root_ca_current.validity.start | regex_replace('[-:]', '') }}.crt"
+        remote_src: true
+        mode: "0644"
+
+    - name: "{{ step_ca_task_prefix }} Install the renewed Root CA certificate"
+      ansible.builtin.copy:
+        src: "{{ root_ca_renew_tmp.path }}/root_ca.crt"
+        dest: "{{ root_ca_local_cert_path }}"
+        remote_src: true
+        mode: "0644"
+  always:
+    - name: "{{ step_ca_task_prefix }} Remove temporary directory from memory"
+      ansible.builtin.file:
+        path: "{{ root_ca_renew_tmp.path }}"
+        state: absent
+      when: root_ca_renew_tmp.path is defined

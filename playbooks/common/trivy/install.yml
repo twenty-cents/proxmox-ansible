@@ -1,0 +1,8 @@
+---
+- name: Trivy - Install
+  hosts: lab
+  become: true
+
+  roles:
+    # Install fail2ban
+    - role: "../../roles/trivy"

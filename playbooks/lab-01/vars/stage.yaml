@@ -1,0 +1,8 @@
+# CA server
+#----------
+# Root ca
+root_ca_name: "Twenty Cents Homelab projects (STAGE)"
+root_ca_filename: "homelab-projects.stage.root_ca"
+# Intermediate ca
+intermediate_ca_name: "Twenty Cents Homelab projects Intermediate CA - LAB-01 (STAGE)"
+intermediate_ca_filename: "homelab-01.stage.intermediate_ca"

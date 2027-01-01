@@ -1,0 +1,48 @@
+---
+- name: "{{ step_ca_task_prefix }} Install step-ca configuration"
+  ansible.builtin.template:
+    src: ca.json.j2
+    dest: "{{ step_ca_config_path }}"
+    owner: "{{ step_ca_user }}"
+    group: "{{ step_ca_group }}"
+    mode: "0640"
+    backup: true
+  notify: Restart step-ca
+
+- name: "{{ step_ca_task_prefix }} Install step-ca systemd unit"
+  ansible.builtin.template:
+    src: step-ca.service.j2
+    dest: /etc/systemd/system/step-ca.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart step-ca
+  when: step_ca_manage_service | bool
+
+- name: "Apply pending restarts"
+  ansible.builtin.meta: flush_handlers
+
+- name: "{{ step_ca_task_prefix }} Run the step-ca service"
+  when:
+    - step_ca_manage_service | bool
+    - not ansible_check_mode
+  block:
+    - name: "{{ step_ca_task_prefix }} Enable and start step-ca"
+      ansible.builtin.systemd:
+        name: step-ca
+        state: started
+        enabled: true
+
+    # Loopback call: the TLS certificate is issued for step_ca_dns_names, not for 127.0.0.1
+    - name: "{{ step_ca_task_prefix }} Wait for the ACME provisioner to answer"
+      ansible.builtin.uri:
+        url: "https://{{ step_ca_local_host }}:{{ step_ca_listen_port }}/acme/{{ step_ca_acme_provisioner_name | urlencode }}/directory"
+        validate_certs: false
+      register: step_ca_acme_directory
+      until: step_ca_acme_directory.status == 200
+      retries: 10
+      delay: 2
+
+    - name: "{{ step_ca_task_prefix }} Display the ACME directory URL"
+      ansible.builtin.debug:
+        msg: "ACME directory: https://{{ step_ca_dns_names | first }}:{{ step_ca_listen_port }}/acme/{{ step_ca_acme_provisioner_name | urlencode }}/directory"

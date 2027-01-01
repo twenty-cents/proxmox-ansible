@@ -1,0 +1,141 @@
+---
+- name: "{{ step_ca_task_prefix }} Create and sign the Intermediate CA"
+  block:
+    - name: "{{ step_ca_task_prefix }} Verify root CA password is provided"
+      ansible.builtin.assert:
+        that: root_ca_pwd | length > 0
+        fail_msg: "Set root_ca_pwd to the password protecting the Root CA private key."
+        quiet: true
+
+    - name: "{{ step_ca_task_prefix }} Create temporary directory on the CA server"
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: "step-intermediate-ca-"
+      register: intermediate_ca_remote_tmp
+
+    # The private key is generated here and never leaves the CA server.
+    # step does not accept options on both sides of the positional arguments: keep options last
+    - name: "{{ step_ca_task_prefix }} Generate Intermediate CA private key and signing request"
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['step', 'certificate', 'create',
+             intermediate_ca_name, intermediate_ca_remote_tmp.path ~ '/intermediate_ca.csr']
+            + (['--key', step_ca_intermediate_key_path] if step_ca_intermediate_key.stat.exists else
+               [step_ca_intermediate_key_path, '--kty', intermediate_ca_kty]
+               + (['--size', intermediate_ca_key_size | string] if intermediate_ca_kty == 'RSA'
+                  else ['--curve', intermediate_ca_curve]))
+            + ['--csr', '--password-file', step_ca_password_path]
+          }}
+
+    - name: "{{ step_ca_task_prefix }} Restrict permissions on Intermediate CA private key"
+      ansible.builtin.file:
+        path: "{{ step_ca_intermediate_key_path }}"
+        owner: "{{ step_ca_user }}"
+        group: "{{ step_ca_group }}"
+        mode: "0600"
+
+    - name: "{{ step_ca_task_prefix }} Fetch the signing request"
+      ansible.builtin.slurp:
+        src: "{{ intermediate_ca_remote_tmp.path }}/intermediate_ca.csr"
+      register: intermediate_ca_csr
+
+    - name: "{{ step_ca_task_prefix }} Sign the Intermediate CA with the offline Root CA on controller"
+      delegate_to: localhost
+      become: false
+      block:
+        - name: "{{ step_ca_task_prefix }} Create temporary directory in controller memory"
+          ansible.builtin.tempfile:
+            state: directory
+            path: "{{ root_ca_local_tmp_path }}"
+            prefix: "step-intermediate-ca-"
+          register: intermediate_ca_local_tmp
+
+        - name: "{{ step_ca_task_prefix }} Write the signing request on controller"
+          ansible.builtin.copy:
+            content: "{{ intermediate_ca_csr.content | b64decode }}"
+            dest: "{{ intermediate_ca_local_tmp.path }}/intermediate_ca.csr"
+            mode: "0600"
+
+        - name: "{{ step_ca_task_prefix }} Write Root CA password to temporary file in memory"
+          ansible.builtin.template:
+            src: root-password.j2
+            dest: "{{ intermediate_ca_local_tmp.path }}/password"
+            mode: "0600"
+          no_log: true
+
+        - name: "{{ step_ca_task_prefix }} Sign the Intermediate CA certificate"
+          ansible.builtin.command:
+            argv:
+              - step
+              - certificate
+              - sign
+              - "{{ intermediate_ca_local_tmp.path }}/intermediate_ca.csr"
+              - "{{ root_ca_local_cert_path }}"
+              - "{{ root_ca_local_key_path }}"
+              - --profile
+              - intermediate-ca
+              - --path-len
+              - "{{ intermediate_ca_path_len | string }}"
+              - --not-after
+              - "{{ intermediate_ca_validity }}"
+              - --password-file
+              - "{{ intermediate_ca_local_tmp.path }}/password"
+          register: intermediate_ca_signed
+
+        - name: "{{ step_ca_task_prefix }} Write the signed certificate on controller"
+          ansible.builtin.copy:
+            content: "{{ intermediate_ca_signed.stdout }}\n"
+            dest: "{{ intermediate_ca_local_tmp.path }}/intermediate_ca.crt"
+            mode: "0600"
+
+        - name: "{{ step_ca_task_prefix }} Verify the signed certificate against the Root CA"
+          ansible.builtin.command:
+            argv:
+              - step
+              - certificate
+              - verify
+              - "{{ intermediate_ca_local_tmp.path }}/intermediate_ca.crt"
+              - --roots
+              - "{{ root_ca_local_cert_path }}"
+          changed_when: false
+
+        - name: "{{ step_ca_task_prefix }} Read Root and Intermediate CA expiry dates"
+          ansible.builtin.command:
+            argv: [step, certificate, inspect, "{{ item }}", --format, json]
+          loop:
+            - "{{ root_ca_local_cert_path }}"
+            - "{{ intermediate_ca_local_tmp.path }}/intermediate_ca.crt"
+          register: intermediate_ca_inspect
+          changed_when: false
+
+        - name: "{{ step_ca_task_prefix }} Verify the Intermediate CA does not outlive the Root CA"
+          ansible.builtin.assert:
+            that: intermediate_ca_ends[1] <= intermediate_ca_ends[0]
+            fail_msg: >-
+              The Intermediate CA would expire on {{ intermediate_ca_ends[1] }}, after the Root CA
+              ({{ intermediate_ca_ends[0] }}). Reduce intermediate_ca_validity or renew the Root CA first.
+            quiet: true
+          vars:
+            intermediate_ca_ends: "{{ intermediate_ca_inspect.results | map(attribute='stdout') | map('from_json') | map(attribute='validity.end') | list }}"
+      always:
+        - name: "{{ step_ca_task_prefix }} Remove temporary directory from controller memory"
+          ansible.builtin.file:
+            path: "{{ intermediate_ca_local_tmp.path }}"
+            state: absent
+          when: intermediate_ca_local_tmp.path is defined
+
+    - name: "{{ step_ca_task_prefix }} Install the Intermediate CA certificate"
+      ansible.builtin.copy:
+        content: "{{ intermediate_ca_signed.stdout }}\n"
+        dest: "{{ step_ca_intermediate_cert_path }}"
+        owner: "{{ step_ca_user }}"
+        group: "{{ step_ca_group }}"
+        mode: "0644"
+      notify: Restart step-ca
+  always:
+    - name: "{{ step_ca_task_prefix }} Remove temporary directory from the CA server"
+      ansible.builtin.file:
+        path: "{{ intermediate_ca_remote_tmp.path }}"
+        state: absent
+      when: intermediate_ca_remote_tmp.path is defined
